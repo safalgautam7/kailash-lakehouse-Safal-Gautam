@@ -19,6 +19,7 @@ The demo needs real snapshots from earlier days. Run the load once every working
 
 | Symptom | Proof | Fix or guard |
 |---|---|---|
+| 5 orders are dated in the future, in 2065 and 2066 (`created_at` and `updated_at`) | On 29 Dec 2026, `SELECT * FROM orders WHERE created_at > now() OR updated_at > now()` returned orders 20942, 69062, 136482, 185611 and 260366 | Not decided yet. The watermark must ignore future dates, or later loads would find no new orders |
 
 ## Where I corrected an AI tool
 
