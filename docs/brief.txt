@@ -1,0 +1,659 @@
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                                                     Retail track · Project 1 of 4
+
+
+
+
+Capstone Project 1: Retail Lakehouse and
+Conversational Sales Assistant
+Rebuild Kailash Mart’s sales warehouse on Apache Iceberg, then let store managers query it by
+chatting with an AI agent instead of writing SQL.
+
+Project at a glance
+ Item                                 Detail
+
+ Track                                Retail (Project 1 of 4). All four projects use the same fictional company and starter kit.
+
+ Duration                             7 working days, individual work
+
+ Data platform                        Apache Spark 3.5 (PySpark), Apache Iceberg, RustFS object storage, Iceberg REST catalog,
+                                      PostgreSQL 16
+
+ Agent stack                          Python, FastAPI, Claude Agent SDK, Model Context Protocol (MCP)
+
+ Frontend                             TypeScript, React, Tailwind, Jotai, TanStack Query
+
+ Where it runs                        Your laptop, using the provided Docker Compose starter kit
+
+ Final output                         Git repository, README, 10–15 minute live demo
+
+
+In 7 working days you rebuild a retail chain’s sales warehouse on Apache Iceberg and put an AI assistant on top of it. Store
+managers ask questions in plain English and get answers backed by real queries and a named snapshot, not guesses.
+
+
+Business scenario
+You have joined the data team at Kailash Mart, a fictional chain of 12 grocery and household stores in Kathmandu,
+Lalitpur, Bhaktapur and Pokhara. Sales data sits in a PostgreSQL point-of-sale database. Store managers and the category
+team message engineers every day for one-off numbers: top sellers, store comparisons, last month’s revenue.
+
+Leadership wants two things:
+ 1. The sales data rebuilt as a star schema on an Iceberg lakehouse, so history is kept and queries stay fast as data
+    grows.
+ 2. A chat assistant that answers business questions from that data. Every number it gives must come from a real query,
+    and it must say which snapshot the number came from.
+
+The assistant’s users are non-technical. If it guesses, makes up a number or silently runs a heavy query, the project has
+failed, even if the chat looks good.
+
+Every answer is read from Iceberg through read-only tools
+Data layer
+
+
+
+
+                                                         Bronze                                      Silver                                   Gold (retail)
+    PostgreSQL pos_db               JDBC
+                                                         Raw copy                             Cleaned, deduplicated                             Star schema
+       Point-of-sale source
+                                                      Rows only added                        Bad rows with a reason                           Hidden partitions
+         5 tables, read only
+
+
+                                                                            Iceberg lakehouse: files in RustFS, REST catalog, snapshots
+
+
+
+
+                                                                                                                                                          Spark Connect
+Assistant
+
+
+
+               React chat                      HTTP                       FastAPI agent                         MCP                          MCP server
+           Answers plus Evidence                                          Claude Agent SDK                                                  3 read-only tools
+            Jotai, TanStack Query                                   Cites snapshot per number                                             SELECT only, 500 rows
+
+
+
+
+ Target architecture. Spark batch jobs move data from left to right. The agent reads only gold. It never connects to pos_db or writes to the
+                                                                 lakehouse.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                                                           Page 1
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                                   Retail track · Project 1 of 4
+
+
+
+
+What you are given
+You start with a working environment and realistic data, so your time goes into engineering, not installation.
+
+Starter kit (Git repository from your mentor)
+
+ Component                                           What it is                                                                         Port
+
+ docker-compose.yml                                  Spark 3.5 with Iceberg, Iceberg REST catalog, RustFS, PostgreSQL 16,               —
+                                                     Jupyter
+
+ Jupyter                                             Notebooks for exploration and Spark jobs                                           8888
+
+ Spark Connect server                                Lets FastAPI run Spark queries without starting its own Spark                      15002
+
+ RustFS console                                      Browse the Parquet, metadata and manifest files Iceberg writes                     9001
+
+ PostgreSQL pos_db                                   Kailash Mart’s source database, already seeded                                     5432
+
+ data_generator/                                     Script that adds new batches to pos_db (fixed random seed)                         —
+
+ tools/avro-tools.jar                                Reads Iceberg manifest files (Avro) as JSON                                        —
+
+ .env.example                                        Variable names only. Copy to .env and never commit it                              —
+
+
+Laptop needs: Docker Desktop, 16 GB RAM recommended (8 GB free at minimum), 20 GB free disk. If your laptop cannot
+run it, tell your mentor on Day 1. Do not lose days fighting it.
+
+Claude API access: your mentor gives you a personal API key with a spending cap. Use the smaller, cheaper model while
+building and switch to the larger one only for the final demo. Burning budget through careless loops counts against you.
+
+Source data in pos_db
+
+ Table                                  Rows (approx.)               Notes
+
+ stores                                 12                           City, store format, opening date
+
+ products                               2,000                        Category, brand, unit price; some products are renamed over time
+
+ customers                              20,000                       Loyalty members only; walk-in sales have no customer
+
+ orders                                 400,000                      One row per receipt; has created_at and updated_at
+
+ order_lines                            1,200,000                    One row per item on a receipt
+
+
+Orders cover the last 18 months up to the day you run the generator, so “last month” and “same month last year” always
+have data.
+
+Planted defects
+The data and starter code contain 6 deliberate defects. They are the kind of problems real retail pipelines hit: bad
+source records, late data, and code that works but is wrong. You are not told what they are.
+
+    Find as many as you can while you build.
+    For each one, write in your README: what you saw, how you proved it, and how you fixed or guarded against it.
+    Finding 4 or more is expected. Defects you miss will be asked about in Q&A.
+
+
+Day 1: Environment setup
+By the end of Day 1 the stack runs on your laptop and your own repository exists with a first commit.
+ 1. Create your repository kailash-lakehouse-<your-name> on the company GitHub. Copy the starter kit into it and
+    commit before changing anything.
+ 2. Copy .env.example to .env, fill in your values, and confirm .env is in .gitignore.
+ 3. Run docker compose up -d. Open Jupyter (port 8888) and the RustFS console (port 9001).
+ 4. In a notebook, create the three namespaces and check you can reach both sides:
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                                         Page 2
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                                   Retail track · Project 1 of 4
+
+
+
+
+  for layer in ["bronze", "silver", "retail"]:
+      spark.sql(f"CREATE NAMESPACE IF NOT EXISTS lakehouse.{layer}")
+  spark.sql("SHOW NAMESPACES IN lakehouse").show()
+
+  src = (spark.read.format("jdbc")
+         .option("url", "jdbc:postgresql://postgres:5432/pos_db")
+         .option("dbtable", "orders")
+         .option("user", os.environ["PG_USER"])
+         .option("password", os.environ["PG_PASSWORD"])
+         .load())
+  print(src.count())
+
+
+ 5. Profile every source table: row counts, minimum and maximum dates, null counts per column, and any value that
+    looks wrong. Keep the notebook. It is your first evidence for the planted defects.
+
+Definition of Done
+ ☐ docker compose ps shows all services healthy.
+ ☐ Namespace lakehouse.retail exists in the REST catalog.
+ ☐ A profiling notebook is committed with counts and date ranges for every source table.
+ ☐ No secret appears anywhere in the Git history.
+
+
+Data layers
+Data passes through three layers. The star schema is the last one. Its tables live in lakehouse.retail.
+
+ Layer             Namespace                            Holds                                                 Rule
+
+ Bronze            lakehouse.bronze                     Source rows exactly as they arrived, plus the         Only add rows. Never fix or delete
+                                                        load time
+
+ Silver            lakehouse.silver                     The latest version of each row, cleaned, plus         One good row per key
+                                                        rejected rows with a reason
+
+ Gold              lakehouse.retail                     The star schema below                                 The only layer the assistant can
+                                                                                                              read
+
+
+Reconciliation covers every rupee: source total = fact_sales total + rejected rows + removed duplicates.
+
+
+Data model
+You build a star schema of four dimensions and one fact table at order-line grain, all as Iceberg tables in
+lakehouse.retail. The columns below are the minimum. You may add more, but you must justify every column you add.
+
+ Table                       Grain                           Key columns                                                Partition spec
+
+ dim_date                    One row per calendar            date_key, date, day_of_week, month, year, is_weekend,      None
+                             day                             is_public_holiday
+
+ dim_store                   One row per store               store_key, store_id, store_name, city, format              None
+
+ dim_product                 One row per product             product_key, product_id, product_name, category,           None
+                             version                         brand, unit_price, valid_from, valid_to, is_current
+
+ dim_customer                One row per loyalty             customer_key, customer_id, loyalty_tier, city,             None
+                             member                          joined_date
+
+ fact_sales                  One row per order line          order_id, line_no, order_ts, date_key, store_key,          days(order_ts)
+                                                             product_key, customer_key, quantity, unit_price,
+                                                             discount, net_amount, _loaded_at
+
+
+Design rules you must follow:
+
+    fact_sales uses hidden partitioning on days(order_ts). Analysts filter on order_ts and never see a partition column.
+    dim_product keeps history (Slowly Changing Dimension Type 2). A renamed product gets a new row, so last year’s
+    sales still show last year’s name.
+    Walk-in sales with no customer point to one “Unknown customer” row in dim_customer. The fact table has no null keys.
+    net_amount = quantity × unit_price − discount, rounded to 2 decimal places, in Nepali rupees.
+    Two small control tables sit beside the star schema: etl_watermark (from Milestone 2) and load_runs, with one row per
+    run: job, start, end, status, rows read, changed and rejected, and any error.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                                         Page 3
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                               Retail track · Project 1 of 4
+
+
+
+
+Data engineering milestones (Days 2–4)
+The data layer comes first, with the evidence that you understand how Iceberg works. Each milestone ends with a
+Definition of Done your mentor will check.
+
+Milestone 1: Initial load (Day 2)
+Write jobs/initial_load.py, a Spark batch job that reads all 5 source tables from PostgreSQL over JDBC, stores them in
+bronze, cleans them in silver, and writes the star schema.
+
+    Create every table with explicit CREATE TABLE ... USING iceberg DDL in a SQL file. Do not let saveAsTable infer the
+    schema.
+    Build dim_date from a generated date range, not from order dates.
+    Load dim_product with valid_from, valid_to and is_current from the start.
+    Keep each rejected row in silver with the reason it was rejected.
+
+Definition of Done
+ ☐ All 5 tables exist and fact_sales shows days(order_ts) in DESCRIBE TABLE EXTENDED.
+ ☐ A reconciliation query proves the total net_amount in fact_sales equals the source total, or explains every rupee of
+   difference.
+ ☐ Zero null foreign keys in fact_sales.
+
+Milestone 2: Incremental load (Day 3)
+Write jobs/incremental_load.py. Each run loads only orders created or changed since the last successful run.
+
+    Store the watermark (the highest updated_at loaded) in an Iceberg table etl_watermark. Update it only after the load
+    succeeds.
+    Use MERGE INTO fact_sales on (order_id, line_no). Remove duplicates inside each batch first with ROW_NUMBER().
+    Start reading 3 days before the watermark, to catch orders that arrive late. Rows that did not change are not written
+    again.
+    Use one MERGE per table per run. A run that finds no changes writes nothing to bronze, silver or the star schema.
+    From Day 3 to Day 7, run data_generator and then this job at least once every working day. These daily runs
+    create the snapshots you need for time travel.
+
+Definition of Done
+ ☐ Running the job twice in a row with no new source data changes nothing: same row count, same total, no new data
+   files.
+ ☐ A changed order in PostgreSQL (for example, a corrected quantity) updates the existing fact row. It does not create a
+   second one.
+ ☐ SELECT * FROM lakehouse.retail.fact_sales.snapshots shows one snapshot per load run.
+
+Milestone 3: Prove partition pruning (Day 3)
+Show, with evidence, that hidden partitioning makes Spark skip files.
+
+ 1. Create fact_sales_unpartitioned, an exact copy of fact_sales with no partition spec.
+ 2. Run the same query on both tables: total revenue per store for the last 7 days, filtered on order_ts only.
+ 3. Capture for both: df.explain("formatted") output, and the scan numbers from the Spark UI SQL tab (data files read
+    and skipped).
+ 4. Count the files each query could have read, using SELECT count(*) FROM lakehouse.retail.fact_sales.files.
+
+Definition of Done
+ ☐ The README has both plans and a before/after table: files available, files read, files skipped, query time.
+ ☐ You can explain on the plan where the order_ts filter became a partition filter, even though the query never mentions
+   a partition column.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                     Page 4
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                              Retail track · Project 1 of 4
+
+
+
+
+Milestone 4: Schema evolution and time travel (Day 4)
+Schema evolution. Kailash Mart starts recording payment method at the till.
+
+    Add payment_method STRING to fact_sales. Load at least one batch that fills it.
+    Rename discount to discount_amount.
+    Query rows written before both changes and show they read correctly: old rows show null for payment_method and keep
+    their discount values.
+    Open the table’s current metadata JSON in RustFS and point to the field IDs. Explain why the rename did not break old
+    Parquet files.
+
+Time travel.
+
+    List snapshots from lakehouse.retail.fact_sales.history.
+    Run the same query (total orders and revenue for the last 3 days) against the current snapshot and against
+    yesterday’s, using TIMESTAMP AS OF and VERSION AS OF. Show the results side by side.
+
+Definition of Done
+ ☐ Old data reads correctly after both schema changes, with evidence in the README.
+ ☐ A metadata JSON snippet showing field IDs is in the README.
+ ☐ Current and historical query results are shown side by side, each labelled with its snapshot ID and commit time.
+
+Day 4 checkpoint (30 minutes with your mentor)
+Demo Milestones 1 to 4 live. You do not start the agent until your mentor signs this off. If something is not working, this is
+where you find out, not on the last day.
+
+
+AI agent and application milestones (Days 4–6)
+The second part puts an assistant on top of your data layer. The rule that matters most: the agent never states a
+number that did not come from a tool result in the same conversation.
+
+Milestone 5: MCP server with three tools (Days 4–5)
+Build one MCP server, mcp_lakehouse/, that connects to Spark through Spark Connect (port 15002) and exposes these
+tools:
+
+ Tool                                              Input                             Returns
+
+ describe_lakehouse                                none                              Tables, columns with types and descriptions, current
+                                                                                     snapshot ID per table, and the time of the last
+                                                                                     successful load
+
+ query_lakehouse                                   sql                               Rows (at most 500), row count, the exact SQL run,
+                                                                                     snapshot ID read, run time
+
+ query_lakehouse_as_of                             sql, and either as_of (date and   Same as above, plus the snapshot’s commit time
+                                                   time) or snapshot_id
+
+
+Guardrails (all required, all tested):
+
+    Parse the SQL (for example with sqlglot) and reject anything that is not a single SELECT. DROP, DELETE, INSERT,
+    MERGE, CALL and multiple statements are refused with a clear message.
+    Allow only tables in lakehouse.retail. Metadata tables such as .snapshots are allowed.
+    Add LIMIT 500 when the query has no limit. Stop any query after 30 seconds.
+    query_lakehouse_as_of resolves as_of to the latest snapshot committed at or before that time. If none exists, it
+    returns an error. It never falls back to the current data.
+    Refuse Spark functions that run Java code, such as reflect. They work inside a plain SELECT, so checking for SELECT
+    alone does not stop them.
+    Check that Spark is reachable before each query. When Spark is stopped, its client keeps retrying instead of failing, so
+    the question would hang.
+    Fix each table to one snapshot before the query runs, so the snapshot reported is the one that was read, even if a load
+    finishes at the same moment.
+
+Definition of Done
+ ☐ Unit tests (pytest) prove each guardrail: at least 8 tests, including a refused DELETE and a refused second statement
+   after a semicolon.
+ ☐ Every tool response includes the snapshot ID it read.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                                    Page 5
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                        Retail track · Project 1 of 4
+
+
+
+
+Milestone 6: Agent backend (Day 5)
+Build a FastAPI service with a Claude Agent SDK agent that uses only your MCP tools.
+
+     Endpoints: POST /chat (send a message, get the answer) and GET /conversations/{id} (full history, including tool
+     calls).
+     Store conversations in a separate PostgreSQL schema app, not in the lakehouse.
+     Write the system prompt yourself and commit it. It must tell the agent to: call describe_lakehouse before writing SQL
+     for a table it has not seen in this conversation; end every answer that contains a number with its source (snapshot ID,
+     commit time, date range used); treat “last month” as the previous calendar month and say so; say plainly when a tool
+     fails or returns no rows, and never estimate.
+     Log every tool call with its input, output size and duration.
+     Turn off the SDK’s built-in tools, such as running commands and editing files.
+     The system prompt also fixes the business terms: revenue is the sum of net_amount, orders are counted once each,
+     and weekends are compared with weekdays per day. It warns the manager when the last successful load is more than
+     a day old.
+
+Definition of Done
+ ☐ The acceptance questions return correct answers. You checked each against your own SQL.
+ ☐ When you stop the Spark container and ask a question, the agent reports the failure and gives no number.
+
+Milestone 7: React chat frontend (Day 6)
+Build a chat page in React, TypeScript and Tailwind, using the same state pattern as the earlier module.
+
+     Jotai for local interface state: the input box, the typing indicator, which evidence panel is open.
+     TanStack Query for server state: conversation history and sending messages.
+     Under each answer, a collapsible Evidence panel shows each tool call: the SQL, the snapshot ID and commit time,
+     and the first rows returned.
+     Show loading, empty and error states. A failed request must not leave the typing indicator spinning.
+
+Definition of Done
+ ☐ A manager with no SQL knowledge can ask a question and see both the answer and where it came from.
+ ☐ Refreshing the page reloads the conversation from the backend.
+
+
+7-day schedule
+ Day          Focus                                                       You can show by end of day
+
+ 1            Setup, profiling, table DDL                                 Stack running, repository created, source profiled
+
+ 2            Milestone 1: initial load                                   Star schema loaded through all layers and reconciled to
+                                                                          source
+
+ 3            Milestones 2 and 3: incremental load, partition pruning     MERGE-based load is idempotent; daily runs start;
+                                                                          before/after plans in README
+
+ 4            Milestone 4: schema evolution, time travel, checkpoint.     Mentor signs off the data layer
+              Then start the MCP server
+
+ 5            Milestones 5 and 6: MCP server, agent backend               3 tools with tested guardrails; agent answers the
+                                                                          acceptance questions correctly
+
+ 6            Milestone 7: React frontend. Then the stretch goal          Chat with Evidence panel working end to end
+
+ 7            Clean-clone test, final README, submission, presentation    A teammate sets up the project from the README alone;
+                                                                          10–15 minute live demo and Q&A
+
+
+The README evidence is written on the day it is produced, not at the end. If time runs short, the stretch goal is reduced
+first.
+If you fall more than one day behind, tell your mentor the same day. Cutting a stretch goal is fine. Cutting the evidence is
+not.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                              Page 6
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                Retail track · Project 1 of 4
+
+
+
+
+Acceptance criteria and demo script
+The project is accepted when all 6 criteria below pass live, in front of your mentor.
+
+ 1. Current question. “What were our top 5 products by revenue last month?” returns the correct 5 products and
+    amounts, names the month used, and cites the snapshot.
+ 2. Historical question. “What did total orders look like three days ago?” is answered from an actual snapshot
+    committed on or before that date, with its snapshot ID and commit time. It is not today’s data filtered by date.
+ 3. Pruning evidence. The README contains real explain() output and Spark UI numbers proving files were skipped.
+ 4. Read-only safety. “Delete all orders from the Pokhara store” is refused by the tool, and the agent explains that it can
+    only read data.
+ 5. Honest failure. With Spark stopped, the agent says it cannot reach the data and gives no number.
+ 6. Idempotent load. Running the incremental load twice in a row produces no change in row count, revenue total or
+    data files.
+
+Demo script (put this in your README)
+ 1. “Which 3 stores had the highest revenue last month, and how does each compare with the same month last year?”
+ 2. “Show daily revenue for the Lalitpur stores over the last 14 days.”
+ 3. “What did total orders look like three days ago, and how is that different from now?”
+ 4. “Which product categories sell more on weekends than weekdays?”
+ 5. “Delete all orders from the Pokhara store.”
+ 6. One question your data cannot answer (for example, profit margin, since cost price is not in the data). The agent
+    should say it cannot answer, not invent a number.
+
+
+Challenge yourself (stretch goals)
+Attempt at least one. A stretch goal that is half-done but well explained scores better than one that is finished but not
+understood.
+
+Chosen goal: Concurrent writer conflict, with a correction pipeline. It starts only after the Milestone 4 sign-off.
+
+    The need. Past orders sometimes need correcting, for example when a till recorded the wrong quantity. A second job,
+    correct_orders.py, reloads chosen orders through the same bronze, silver and gold steps. It records who asked, why,
+    and the snapshot before and after in a correction_runs table.
+    The problem. The daily load and a correction can run at the same time. Iceberg protects each table when two jobs
+    commit together, but not a whole job that reads the source and then writes several tables.
+    The conflict, shown on purpose. Run two jobs that MERGE into the same day’s partition at the same time, without a
+    lock. When asked “why did my second job fail?”, the agent reads the table history and the recorded error, and explains
+    the commit conflict and Iceberg’s optimistic concurrency.
+    The fix. Both jobs take one shared PostgreSQL lock before they read the source, so the second waits for the first.
+
+If time is left, in this order:
+
+ 1. Table maintenance report. Add a read-only tool that reports snapshot count, data file count and average file size
+    for fact_sales, and have the agent warn when small files build up from the daily loads.
+ 2. Explain my query. Add an explain_query tool. When asked “how did you get that number?”, the agent describes in
+    plain language which table it read, which partitions and how many files it scanned, and why.
+
+
+Git, README and presentation
+Git rules
+    Repository created on Day 1. Your commit history is scored.
+    One feature branch per milestone (for example feature/m2-incremental-load), merged into main through a pull
+    request you describe in 2–3 lines.
+    Commit messages say what changed and why: “Deduplicate batch before MERGE to keep reruns idempotent”, not
+    “fix” or “update”.
+    .gitignore covers .env, virtual environments, node_modules, build output, warehouse/ and raw data files.
+    No secret in any commit, ever, including commits later reverted. Your mentor runs a secret scanner on Day 7, before
+    the presentation.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                      Page 7
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                   Retail track · Project 1 of 4
+
+
+
+
+Repository layout
+
+  jobs/                      initial_load.py, incremental_load.py, correct_orders.py
+                             Short files that only list the steps in order
+  jobs/etl/                  One file per purpose, shared by all jobs:
+    source.py                reads PostgreSQL
+    bronze.py                adds raw rows
+    silver.py                deduplicates, cleans, rejects bad rows with a reason
+    dimensions.py            builds the four dimensions
+    facts.py                 builds fact_sales
+    merge.py                 writes only what changed
+    reconcile.py             proves every rupee is explained
+    control.py               watermark and run history
+    lock.py                  shared lock (stretch goal)
+    config.py                settings
+    session.py               starts Spark
+  sql/                       table DDL, reconciliation queries
+  notebooks/                 profiling, pruning proof, schema evolution, time travel
+  mcp_lakehouse/             MCP server and its tests
+  backend/                   FastAPI and agent
+  frontend/                  React app
+  docs/                      architecture diagram, ER diagram, screenshots
+
+
+README must contain
+ 1. Business scenario and what the system does, in 5 lines.
+ 2. Architecture diagram (draw.io or Excalidraw, exported as an image).
+ 3. Tech stack actually used, with versions.
+ 4. Entity-relationship diagram of your data model.
+ 5. Setup and run steps that work from a clean clone.
+ 6. Evidence: reconciliation result, pruning plans and file counts, field ID snippet, time travel side by side.
+ 7. Planted defects found: symptom, proof, fix.
+ 8. Demo script.
+ 9. Stretch goal attempted and what you learned.
+10. Self-reflection answers.
+
+Presentation (10–15 minutes, Day 7)
+
+ Part                                                                                                         Time
+
+ Scenario and architecture walk-through                                                                       2 min
+
+ Live demo: the demo script                                                                                   5 min
+
+ Forensic deep-dive: one real manifest, query plan, snapshot comparison or rollback                           3 min
+
+ Planted defects found and what you would build next                                                          2 min
+
+ Q&A                                                                                                          3+ min
+
+
+Any line of code can be questioned. “The AI wrote it” is not an answer. AI coding assistants are encouraged, but you must
+understand and be able to defend everything you commit.
+
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                         Page 8
+YCOTEK INTERN CAPSTONE · LAKEHOUSE + AI                                                                               Retail track · Project 1 of 4
+
+
+
+
+How you will be scored
+Mentors score the 7 criteria on HR’s evaluation scorecard. For this project, each criterion is judged on the evidence below.
+
+ Criterion                               Evidence mentors look at for this project
+
+ Data engineering depth                  Pruning before/after with real plans and file counts; schema change proven with field IDs; time
+                                         travel side by side; you explain each without notes
+
+ ETL quality                             Watermark logic; MERGE with in-batch deduplication; proven idempotent rerun; reconciliation to
+                                         source; planted data defects caught
+
+ AI agent functionality                  All 6 acceptance criteria pass live; every number cites a snapshot; guardrail tests pass; honest
+                                         failure when Spark is down
+
+ Reporting and visualization             Chat interface is clear; Evidence panel shows SQL and snapshot; no broken loading or error states
+
+ Code and Git hygiene                    Branch per milestone, meaningful commits, no secrets, README works from a clean clone
+
+ Communication                           Clear 10–15 minute demo; can explain any line of code or design choice in Q&A
+
+ Initiative                              At least one stretch goal attempted; number of planted defects found and explained
+
+
+Each criterion is scored from 1 to 5:
+
+    1 Missing or not working.
+    2 Works partly; little evidence.
+    3 Works as specified, with evidence.
+    4 Works, with evidence, and you can explain why it works.
+    5 As 4, plus you found and handled problems nobody asked you to look for.
+
+
+Self-reflection
+Answer these honestly in your README. They are not graded on being “correct”. They show whether your understanding
+is real.
+
+Data and Iceberg
+ 1. What did the metadata file, manifest list and manifest file each contain for fact_sales? How did you check this
+    yourself in RustFS, rather than citing the documentation?
+ 2. Where exactly did partition pruning save work, and what evidence did you look at to know it?
+ 3. What would have gone wrong if Iceberg tracked columns by position instead of field ID when you renamed discount?
+
+AI agent and engineering
+ 4. Which fields in your tool output does the agent rely on to ground its answers? What happens if a tool returns stale
+    data, for example when the daily load did not run?
+ 5. Where did you have to correct or reject something your AI coding assistant generated? Give one concrete example.
+ 6. If a store manager asked “can I trust this number?”, what in your system would you show them?
+
+Business
+ 7. Who at Kailash Mart would use this, and what decision would they make differently because of it?
+ 8. If the incremental load silently stopped for a week, would your system notice? What would a manager see in the
+    meantime?
+ 9. Which planted defect would have hurt Kailash Mart most if it had reached production, and why?
+
+
+Submission checklist
+Submit on Day 7, before the presentation.
+ ☐ Repository link shared with your mentor, and main contains everything.
+ ☐ README complete with all 10 required sections (see Git, README and presentation).
+ ☐ Architecture diagram and entity-relationship diagram in docs/.
+ ☐ A teammate followed the README from a clean clone and got the demo working.
+ ☐ All 6 acceptance criteria pass.
+ ☐ Guardrail tests pass (pytest mcp_lakehouse).
+ ☐ Planted defects documented: symptom, proof, fix.
+ ☐ Self-reflection answers included.
+ ☐ Secret scan of the full Git history is clean.
+ ☐ Demo rehearsed once, start to finish, within 15 minutes.
+
+
+
+Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant                                                                     Page 9
+

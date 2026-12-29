@@ -1,0 +1,125 @@
+# Stand-in for the mentor's starter kit: the Kailash Mart data platform.
+# Every port is bound to 127.0.0.1, so only this computer can open it.
+name: kailash-lakehouse
+
+# Spark and Jupyter share these settings with the Spark Connect server.
+x-spark: &spark
+  build: ./docker
+  image: kailash-lakehouse-spark:3.5.5
+  environment: &spark-env
+    PG_USER: ${PG_USER}
+    PG_PASSWORD: ${PG_PASSWORD:?Set PG_PASSWORD in the .env file}
+    AWS_ACCESS_KEY_ID: ${STORAGE_USER}
+    AWS_SECRET_ACCESS_KEY: ${STORAGE_PASSWORD:?Set STORAGE_PASSWORD in the .env file}
+    AWS_REGION: us-east-1
+    TZ: Asia/Kathmandu
+  depends_on:
+    postgres: { condition: service_healthy }
+    catalog: { condition: service_healthy }
+    create-bucket: { condition: service_completed_successfully }
+
+services:
+  # The shop's point-of-sale database. This is the SOURCE.
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: pos_db
+      POSTGRES_USER: ${PG_USER}
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    ports: ["127.0.0.1:${PG_HOST_PORT:-5432}:5432"]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      # Creates the empty tables, the first time the database starts.
+      - ./postgres/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      # -h makes this wait for the real server, not the temporary one used while seeding.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d pos_db"]
+      interval: 5s
+      retries: 20
+
+  # Object storage. Iceberg's data and metadata FILES live here. RustFS speaks the same
+  # language as Amazon S3 and MinIO, so Spark and Iceberg cannot tell the difference.
+  storage:
+    image: rustfs/rustfs:1.1.0
+    environment: &storage-env
+      RUSTFS_ACCESS_KEY: ${STORAGE_USER}
+      RUSTFS_SECRET_KEY: ${STORAGE_PASSWORD}
+    ports:
+      - "127.0.0.1:9000:9000"   # S3 API
+      - "127.0.0.1:9001:9001"   # web console
+    volumes: ["storage_data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9000/health/ready"]
+      interval: 5s
+      retries: 20
+
+  # Creates the "warehouse" bucket, then stops. "Exited (0)" is normal for this one.
+  # A bucket that already exists is left as it is.
+  create-bucket:
+    image: rustfs/rustfs:1.1.0
+    environment: *storage-env
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        curl -fsS --retry 5 --retry-all-errors -X PUT --aws-sigv4 "aws:amz:us-east-1:s3"
+        --user "$$RUSTFS_ACCESS_KEY:$$RUSTFS_SECRET_KEY" http://storage:9000/warehouse
+    depends_on:
+      storage: { condition: service_healthy }
+
+  # The Iceberg REST catalog. It remembers which metadata file is current for each table.
+  catalog:
+    image: apache/iceberg-rest-fixture:1.8.1
+    environment:
+      CATALOG_WAREHOUSE: s3://warehouse/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://storage:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      # Saved to a volume. The image's default is in memory, which forgets all tables on restart.
+      CATALOG_URI: jdbc:sqlite:/home/iceberg/catalog.db
+      AWS_ACCESS_KEY_ID: ${STORAGE_USER}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_PASSWORD}
+      AWS_REGION: us-east-1
+      JAVA_TOOL_OPTIONS: -Xmx256m
+    volumes: ["catalog_data:/home/iceberg"]
+    depends_on:
+      create-bucket: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8181/v1/config"]
+      interval: 5s
+      retries: 20
+
+  # Spark 3.5 with Jupyter. You run the jobs in this container.
+  spark:
+    <<: *spark
+    ports:
+      - "127.0.0.1:8888:8888"   # Jupyter
+      - "127.0.0.1:4040:4040"   # Spark UI, while a job or notebook is running
+    volumes:
+      - ./jobs:/work/jobs
+      - ./sql:/work/sql
+      - ./notebooks:/work/notebooks
+      - ./data_generator:/work/data_generator:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8888/api"]
+      interval: 5s
+      retries: 20
+
+  # Lets another program run Spark queries over the network. The assistant needs it from
+  # Milestone 5. To save memory until then: docker compose stop spark-connect
+  spark-connect:
+    <<: *spark
+    command: >
+      /opt/spark/bin/spark-submit
+      --driver-memory 1g
+      --class org.apache.spark.sql.connect.service.SparkConnectServer
+      --name spark-connect spark-internal
+    ports: ["127.0.0.1:15002:15002"]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import socket; socket.create_connection(('localhost', 15002), 2)\""]
+      interval: 5s
+      retries: 20
+
+volumes:
+  pg_data:
+  storage_data:
+  catalog_data:

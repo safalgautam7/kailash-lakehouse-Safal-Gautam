@@ -1,0 +1,13 @@
+.env
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+node_modules/
+dist/
+build/
+warehouse/
+*.parquet
+*.csv
+!public_holidays.csv

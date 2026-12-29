@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "ask": [
+      "Bash(git push *)",
+      "Bash(docker compose down *)",
+      "Bash(docker volume *)",
+      "PowerShell(git push *)",
+      "PowerShell(docker compose down *)",
+      "PowerShell(docker volume *)"
+    ],
+    "deny": [
+      "Read(./.env)", "Read(./data_generator/generate.py)"
+    ]
+  }
+}
