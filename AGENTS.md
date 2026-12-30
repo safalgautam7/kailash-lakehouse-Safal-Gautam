@@ -38,7 +38,8 @@ Update `docs/PROGRESS.md`: what was done, how it was checked, what is unfinished
 - I am new to Spark and Iceberg, and I must be able to defend every line in a Q&A.
 - Make small changes, one file or one idea at a time. Say what it does, why it is written that way, how to run it, and what output to expect.
 - Prefer simple code over clever code.
-- Job files only list the steps. The work goes in `jobs/etl/`, one purpose per file, as laid out in `ARCHITECTURE.md`. Never copy a rule into two files.
+- SQL first, but only where it helps. Cleaning, key lookups, `INSERT`, `MERGE` and reconciliation go in `sql/`, one file per table. Reading PostgreSQL, the order of steps, skipping empty writes, the watermark and the lock stay in Python. If plain Python is simpler, use Python. See section 3 of `ARCHITECTURE.md`.
+- Job files only list the steps. Helpers go in `jobs/etl/`, one purpose per file. Never copy a rule into two files.
 - Before each commit, ask me 2 or 3 questions a reviewer could ask about the change. If I can't answer, explain it again before we commit.
 - If I correct you, add it to "Where I corrected an AI tool" in `docs/PROGRESS.md`. The brief asks for an example.
 - Commands must work in WSL (bash).
@@ -59,7 +60,7 @@ The reasons are in `ARCHITECTURE.md`.
 Data:
 
 - Three layers: `lakehouse.bronze` (raw, only add rows), `lakehouse.silver` (cleaned, plus rejects), `lakehouse.retail` (the brief's star schema). Both loads go through all three.
-- Create tables with DDL in a SQL file. Never let Spark infer the schema.
+- Create tables with DDL in `sql/ddl/`. Never let Spark infer the schema.
 - `fact_sales` has one row per order line, is partitioned by `days(order_ts)`, and has no null keys. No match means key `-1`.
 - `net_amount` = quantity x unit_price - discount, rounded to 2 decimals. Use DECIMAL, never float.
 - `dim_product` keeps history. A sale gets the product version that was valid when it was sold.

@@ -74,31 +74,75 @@ Iceberg cuts `days()` partitions at midnight **UTC**, which is 05:45 in Nepal. S
 
 ## 3. The jobs
 
-The job files are short and only list the steps in order. The work is in `jobs/etl/`, with one purpose per file.
+**SQL says what happens to the data. Python runs the steps.** Use SQL where the work is about rows, and plain Python wherever that is simpler.
 
 ```
+sql/
+  ddl/                  CREATE TABLE files, one per layer. Later, the Milestone 4 changes
+  load/                 one file per table: work out the changes, then INSERT or MERGE
+    bronze_orders.sql, silver_order_lines.sql, dim_product.sql, fact_sales.sql, ...
+  checks/               reconciliation queries
 jobs/
   initial_load.py       first load of all 5 tables
   incremental_load.py   daily load of new and changed orders
   correct_orders.py     stretch goal: reload chosen orders
   etl/
     __init__.py         empty, marks the folder as a Python package
-    config.py           table names, lookback days, connection settings read from the environment
+    config.py           lookback days and connection settings read from the environment
     session.py          starts Spark
-    source.py           reads PostgreSQL
-    bronze.py           adds new order versions
-    silver.py           dedupes, cleans, gives bad rows a reason
-    dimensions.py       builds the four dimensions, including product history
-    facts.py            looks up keys and builds fact_sales rows
-    merge.py            writes only what changed, in one MERGE
-    reconcile.py        proves every rupee is explained
+    source.py           reads PostgreSQL and makes the src_... views
+    run_sql.py          runs a SQL file, and skips the write if nothing changed
     control.py          watermark, load_runs, correction_runs
     lock.py             the shared lock (stretch goal)
 ```
 
-- All jobs call the same functions, so a cleaning rule exists in one place only.
+| In SQL | In Python |
+|---|---|
+| Creating tables | Reading PostgreSQL over JDBC |
+| Cleaning, `ROW_NUMBER()`, reject reasons | The order of the steps |
+| Looking up keys, product history | Skipping a write when nothing changed |
+| `INSERT` and `MERGE` | Stopping on failure, the watermark, `load_runs`, the lock |
+| Reconciliation totals | Comparing the totals and deciding pass or fail |
+
+- The job files stay short and only list the steps in order. All jobs run the same SQL files, so a cleaning rule exists in one place only.
+- Don't move something to SQL only to have more SQL. If a step is one clear line of Python, leave it in Python.
+- Don't build SQL by joining strings in Python. Put it in a file. The only values filled in are ones the job itself makes, such as the load time, never text a user typed.
 - Create a file when a milestone first needs it, not all at once.
-- Split a file when it does two jobs, not because of its length. No deeper folders.
+
+### What a load file looks like
+
+Every file in `sql/load/` has exactly two statements: first the changes, then the write.
+
+```sql
+-- 1. Work out the changes
+CREATE OR REPLACE TEMP VIEW changes AS
+WITH new_rows AS (
+  SELECT ...                          -- how the rows should look now, for the orders in this run
+),
+old_rows AS (
+  SELECT * FROM lakehouse.retail.fact_sales
+  WHERE order_id IN (SELECT order_id FROM batch_orders)
+)
+SELECT *, 'save' AS _action FROM (SELECT * FROM new_rows EXCEPT SELECT * FROM old_rows)
+UNION ALL
+SELECT *, 'delete' AS _action
+FROM old_rows o LEFT ANTI JOIN new_rows n
+  ON o.order_id = n.order_id AND o.line_no = n.line_no;
+
+-- 2. Write them
+MERGE INTO lakehouse.retail.fact_sales t
+USING changes c
+ON t.order_id = c.order_id AND t.line_no = c.line_no
+WHEN MATCHED AND c._action = 'delete' THEN DELETE
+WHEN MATCHED THEN UPDATE SET *
+WHEN NOT MATCHED THEN INSERT *;
+```
+
+`run_sql.py` runs the first statement, counts the rows in `changes`, and runs the second only if there are any. SQL cannot skip its own write, so this small check stays in Python. It is what keeps a no-change run free of new snapshots.
+
+- `batch_orders` is a view with the ids of the orders read in this run.
+- `EXCEPT` compares by position, so list the columns in the same order as the table.
+- `run_sql.py` splits a file at each semicolon. Don't put a semicolon inside a comment or a text value.
 
 ### Daily load, step by step
 
@@ -129,7 +173,7 @@ Check line counts the same way. Differences go in the README with a reason.
 
 ### Schema changes
 
-- Milestone 4: add `payment_method` and rename `discount` to `discount_amount` with `ALTER TABLE`, in their own SQL file. Never rebuild the table, because that loses the snapshots.
+- Milestone 4: add `payment_method` and rename `discount` to `discount_amount` with `ALTER TABLE`, in their own file in `sql/ddl/`. Update the files in `sql/load/` at the same time. Never rebuild the table, because that loses the snapshots.
 - After that, jobs use the new names. A clean clone must run the create file, then the change file.
 - **An old snapshot uses its old column names.** A query as of a date before the rename must say `discount`.
 - If the source gains a column we don't know, log it and carry on. If a column we need is missing, stop the load.
@@ -242,10 +286,10 @@ It also says: only read data, refuse to change it, and say when the data cannot 
 | Milestone | Files | Done when |
 |---|---|---|
 | Day 1 | `notebooks/01_profiling` | All 5 tables profiled |
-| 1 | `sql/` create files, `jobs/initial_load.py`, and in `jobs/etl/`: `config`, `session`, `source`, `bronze`, `silver`, `dimensions`, `facts`, `merge`, `reconcile` | Every rupee explained, no null keys |
+| 1 | `sql/ddl/`, `sql/load/`, `sql/checks/`, `jobs/initial_load.py`, and in `jobs/etl/`: `config`, `session`, `source`, `run_sql` | Every rupee explained, no null keys |
 | 2 | `jobs/incremental_load.py`, `jobs/etl/control.py` | Second run changes nothing |
 | 3 | `notebooks/` pruning | Files read and skipped, both tables |
-| 4 | `sql/` change file, `notebooks/` evolution and time travel | Old rows read correctly. **Mentor signs off** |
+| 4 | Change file in `sql/ddl/`, `notebooks/` evolution and time travel | Old rows read correctly. **Mentor signs off** |
 | 5 | `mcp_lakehouse/` | At least 8 guardrail tests pass |
 | 6 | `backend/` | Acceptance questions match my own SQL. Spark stopped gives no number |
 | 7 | `frontend/` | Refresh keeps the chat, failure stops the indicator |

@@ -524,21 +524,18 @@ Capstone Project 1: Retail Lakehouse and Conversational Sales Assistant         
 
 Repository layout
 
+  sql/ddl/                   table DDL, one file per layer
+  sql/load/                  one file per table: cleaning, key lookups, INSERT or MERGE
+  sql/checks/                reconciliation queries
   jobs/                      initial_load.py, incremental_load.py, correct_orders.py
-                             Short files that only list the steps in order
-  jobs/etl/                  One file per purpose, shared by all jobs:
+                             Short files that only run the steps in order
+  jobs/etl/                  Python helpers, shared by all jobs:
     source.py                reads PostgreSQL
-    bronze.py                adds raw rows
-    silver.py                deduplicates, cleans, rejects bad rows with a reason
-    dimensions.py            builds the four dimensions
-    facts.py                 builds fact_sales
-    merge.py                 writes only what changed
-    reconcile.py             proves every rupee is explained
+    run_sql.py               runs a SQL file, skips the write if nothing changed
     control.py               watermark and run history
     lock.py                  shared lock (stretch goal)
     config.py                settings
     session.py               starts Spark
-  sql/                       table DDL, reconciliation queries
   notebooks/                 profiling, pruning proof, schema evolution, time travel
   mcp_lakehouse/             MCP server and its tests
   backend/                   FastAPI and agent

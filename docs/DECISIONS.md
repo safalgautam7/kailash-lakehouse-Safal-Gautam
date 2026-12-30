@@ -6,6 +6,7 @@ How our brief differs from the original, and why. `docs/brief.pdf` already inclu
 
 | Date | Decision | Why | Agreed by |
 |---|---|---|---|
+| 30 Dec 2026 | Clean, load and check with SQL files. Use Python to run the steps, and wherever it is simpler | I can explain SQL better, and the brief already asks for `MERGE INTO` and `ROW_NUMBER()` | Me |
 | 28 Dec 2026 | Use RustFS instead of MinIO | MinIO's free edition is no longer maintained and its Docker images were removed. Both use the S3 protocol | The mentor's side let us look for an alternative. Still to do: tell them we chose RustFS |
 | 26 Dec 2026 | Finish in 7 days instead of 10 | That is the time I have | Me |
 | 28 Dec 2026 | Use bronze and silver layers before the brief's star schema | The company works this way. The brief's tables stay the same, in `lakehouse.retail` | Me. Still to do: confirm with my mentor |
