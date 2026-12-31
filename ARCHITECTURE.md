@@ -3,6 +3,7 @@
 How the Kailash Mart lakehouse and assistant fit together, and the rules each part must follow.
 
 - `docs/brief.pdf` says **what** to build. This file says **how** we build it. If they disagree, the brief wins, unless `docs/DECISIONS.md` lists the change.
+- `docs/BUSINESS_RULES.md` says what the data means. The silver and gold SQL and the assistant's system prompt follow it.
 - Lines marked **Default** are choices the brief leaves open. They hold until I or my mentor change them.
 - Nothing here is built yet. `docs/PROGRESS.md` says what exists.
 
@@ -309,8 +310,4 @@ It also says: only read data, refuse to change it, and say when the data cannot 
 
 | Question | Default until answered | Who |
 |---|---|---|
-| Is RustFS fine instead of MinIO? | Yes | Mentor |
-| Are the bronze and silver layers fine? | Yes | Mentor |
-| Is the weekend Saturday, or Saturday and Sunday? | Ask before building `dim_date` | Mentor |
-| Where does the public holiday list come from? | A small CSV in the repo, with its source noted | Mentor |
 | Must a no-change load make a snapshot? | No. It is recorded in `load_runs` | Mentor |
