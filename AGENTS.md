@@ -9,8 +9,9 @@ Claude Code, OpenCode and Codex all work in this folder. They share these files 
 1. `docs/brief.pdf` is the assignment, updated with our plan. `docs/brief.txt` is the same text, for searching. `docs/brief-original.pdf` is my company's first version. Don't follow it. Use it only if I ask what changed.
 2. `docs/DECISIONS.md` lists why the brief changed, what is still open, and anything decided later. Later decisions win over the brief.
 3. `ARCHITECTURE.md` says how we build it: layers, tables, job steps, tool checks and agent settings.
-4. `docs/CHECKLIST.md` holds every requirement as a tick box.
-5. `docs/PROGRESS.md` says where the work is now.
+4. `docs/BUSINESS_RULES.md` says what the data means: revenue, negative quantities, weekends and so on. The SQL and the assistant's system prompt must both follow it.
+5. `docs/CHECKLIST.md` holds every requirement as a tick box.
+6. `docs/PROGRESS.md` says where the work is now.
 
 If my request, the code or your own idea conflicts with the brief or `ARCHITECTURE.md`, stop and tell me. Quote the line. Do not pick one silently.
 
