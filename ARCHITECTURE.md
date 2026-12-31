@@ -59,7 +59,7 @@ All tables are created by DDL files in `sql/`. Spark never infers a schema.
 ### Modelling rules
 
 - **Grain:** `fact_sales` has one row per order line. Its key is `(order_id, line_no)`.
-- **Partitioning:** `days(order_ts)`. **Default:** `silver.order_lines` and `bronze.order_lines` use the same.
+- **Partitioning:** `fact_sales` uses `days(order_ts)`, because its queries filter by date. **Default:** `silver.order_lines` uses the same. Bronze is not partitioned, because the jobs look it up by `order_id` and a day split would only create small files.
 - **Surrogate keys:** each dimension has its own key, and a row with key `-1` named "Unknown". A walk-in sale, or an id with no match, points to `-1`. So the fact table has no null keys.
 - **`dim_product` keeps history (SCD Type 2).** The first version starts at 2000-01-01 so old sales find it. When the name, category, brand or price changes, close the old row and add a new one. A sale joins to the version valid at `order_ts`.
 - **`dim_store` and `dim_customer` keep only the latest values (Default).** The brief asks for history on products only.
