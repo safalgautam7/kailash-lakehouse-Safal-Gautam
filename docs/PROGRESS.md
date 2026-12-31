@@ -4,9 +4,9 @@ Every tool reads this first and updates it last. Newest session on top.
 
 ## Now
 
-- **Milestone:** Day 1, setup. The stack runs, the namespaces exist and the source is profiled
-- **Next step:** write the table DDL in `sql/ddl/`, starting with bronze
-- **Blocked by:** nothing. The rules for silver and `dim_date` are agreed in `docs/BUSINESS_RULES.md`
+- **Milestone:** 1, initial load. The DDL for all layers, the helpers in `jobs/etl/`, and the bronze load files for stores, products, customers and orders are written
+- **Next step:** `sql/load/bronze_order_lines.sql`, then the silver files
+- **To settle first:** where the project's data is. On 31 Dec, Docker on the Pop!_OS computer had no `kailash-lakehouse` volumes or containers. Do not run `docker compose up` there until this is answered, because it would start with an empty database
 - **Do not run another batch until the first load is finished**
 - **Data:** we build on the stand-in data and treat it as real. The mentor may send different data later, with the same tables, but this is not certain. So never write row counts, ids or dates from this data into the code
 
@@ -36,6 +36,14 @@ The brief asks for one concrete example. Note them as they happen.
 |---|---|---|---|
 
 ## Sessions
+
+### 31 Dec 2026, late: bronze orders
+
+- Added `sql/load/bronze_orders.sql`. It adds only the `(order_id, updated_at)` versions that bronze does not have.
+- Checked in a throwaway container with 3 made-up orders, using the real bronze DDL and `run_sql.py`. A corrected order was added beside its old version, and both reruns added no rows and no snapshots.
+- Not checked: the real source data, RustFS and the REST catalog, because the project's volumes are not on this computer.
+- The DDL, helpers and first three bronze files were committed earlier without a note here. This session did not find out whether they were run on the real data.
+- Unfinished: bronze order lines, silver, the dimensions, `fact_sales`, reconciliation and `jobs/initial_load.py`.
 
 ### 31 Dec 2026: business rules
 
