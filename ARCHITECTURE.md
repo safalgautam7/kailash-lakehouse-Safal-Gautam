@@ -50,7 +50,7 @@ Data moves left to right only. The assistant reads `lakehouse.retail` and nothin
 |---|---|---|
 | `etl_watermark` | The highest `updated_at` loaded | Where the next load starts |
 | `load_runs` | One row per run: job, start, end, status, rows read, changed and rejected, error | "Did the load run?" and warning about old data |
-| `correction_runs` | The same, plus who, why, which orders, and the fact snapshot before and after | The correction pipeline (stretch goal) |
+| `correction_runs` | The same, plus who, why, which orders or dates, and the fact snapshot before and after | The correction pipeline and backfill (stretch goals) |
 
 A no-change run still adds a row to `load_runs`. It must not touch bronze, silver or the star schema.
 
@@ -82,17 +82,20 @@ sql/
   ddl/                  CREATE TABLE files, one per layer. Later, the Milestone 4 changes
   load/                 one file per table: work out the changes, then INSERT or MERGE
     bronze_orders.sql, silver_order_lines.sql, dim_product.sql, fact_sales.sql, ...
+  views/                rules that two load files share, as a temp view
+    batch_lines.sql     each order line of this run once, with net_amount and reject_reason
   checks/               reconciliation queries
 jobs/
   initial_load.py       first load of all 5 tables
   incremental_load.py   daily load of new and changed orders
   correct_orders.py     stretch goal: reload chosen orders
+  backfill.py           stretch goal: reload a range of past dates
   etl/
     __init__.py         empty, marks the folder as a Python package
     config.py           lookback days and connection settings read from the environment
     session.py          starts Spark
     source.py           reads PostgreSQL and makes the src_... views
-    run_sql.py          runs a SQL file, and skips the write if nothing changed
+    run_sql.py          runs a load file and skips the write if nothing changed. Also runs the view files
     control.py          watermark, load_runs, correction_runs
     lock.py             the shared lock (stretch goal)
 ```
@@ -142,6 +145,7 @@ WHEN NOT MATCHED THEN INSERT *;
 `run_sql.py` runs the first statement, counts the rows in `changes`, and runs the second only if there are any. SQL cannot skip its own write, so this small check stays in Python. It is what keeps a no-change run free of new snapshots.
 
 - `batch_orders` is a view with the ids of the orders read in this run.
+- `batch_lines` is a view made by `sql/views/batch_lines.sql`. Both order line files in silver read it. Create it after `silver_orders.sql` has run, because it looks up which orders that file left out.
 - `EXCEPT` compares by position, so list the columns in the same order as the table.
 - `run_sql.py` splits a file at each semicolon. Don't put a semicolon inside a comment or a text value.
 
@@ -158,6 +162,7 @@ WHEN NOT MATCHED THEN INSERT *;
 
 Rules that keep it safe to rerun:
 
+- **Choosing the orders is separate from processing them.** Each job only decides what goes into `batch_orders`. Steps 3 to 6 are the same for every job and never read the watermark. This is what makes backfill possible without a second pipeline.
 - **Work out the changes before writing.** Compare the new rows with the table. If nothing differs, skip the write, so there is no empty snapshot.
 - **One `MERGE` per table per run.** Inserts, updates and deletes go in the same `MERGE`, so each load that changes data makes one `fact_sales` snapshot.
 - **Silver works from the orders read in step 2, not from "what bronze just added".** If a run dies after bronze, the next run must still repair silver and gold.
@@ -190,6 +195,19 @@ Readers don't need the lock.
 `correct_orders.py` takes order ids, a reason and a name. It takes the lock, reads those orders again, adds them to bronze as a new version, and runs the same silver and gold steps for them only. It never moves the watermark. It always writes a `correction_runs` row, even when it fails.
 
 If the source itself is wrong, fix PostgreSQL first. Never edit silver or gold by hand.
+
+### Backfill (stretch goal, after the correction pipeline)
+
+`backfill.py` loads a range of past dates again, for example when a shop sends a week of old sales late, or after a cleaning rule changes. It takes a first date, a last date, a reason and a name.
+
+- It puts every order with `created_at` in that range into `batch_orders`, then runs the same steps as the daily load. Only the choice of orders is different.
+- It takes the same lock, so it cannot overlap a daily load or a correction.
+- It never moves the watermark, and it always writes a `correction_runs` row.
+- Running the same range twice must change nothing the second time.
+
+**Known limit:** bronze adds an order only when its `(order_id, updated_at)` is new. If the source was changed without a new `updated_at`, a backfill or a correction will not see the change. See section 11.
+
+### Showing the conflict
 
 For the "Concurrent writer conflict" goal, run two `MERGE`s on the same day **without** the lock, on a copy of the table, and save the error in `correction_runs`. Failed commits do not appear in Iceberg's history, so the agent needs that row to explain the failure.
 
@@ -294,7 +312,7 @@ It also says: only read data, refuse to change it, and say when the data cannot 
 | 5 | `mcp_lakehouse/` | At least 8 guardrail tests pass |
 | 6 | `backend/` | Acceptance questions match my own SQL. Spark stopped gives no number |
 | 7 | `frontend/` | Refresh keeps the chat, failure stops the indicator |
-| Stretch | 1. `jobs/etl/lock.py`, `correct_orders.py`, agent explains the conflict. 2. Table maintenance report. 3. Explain my query | The first one is the target. The others only if time is left |
+| Stretch | 1. `jobs/etl/lock.py`, `correct_orders.py`, agent explains the conflict. 2. `backfill.py`. 3. Table maintenance report. 4. Explain my query | The first one is the target. The others only if time is left |
 
 ## 10. Versions checked together
 
@@ -310,4 +328,5 @@ It also says: only read data, refuse to change it, and say when the data cannot 
 
 | Question | Default until answered | Who |
 |---|---|---|
+| Can the source change an order without a new `updated_at`? Backfill and corrections would miss it | Assume no. Whoever fixes PostgreSQL by hand also sets `updated_at` | Mentor |
 | Must a no-change load make a snapshot? | No. It is recorded in `load_runs` | Mentor |

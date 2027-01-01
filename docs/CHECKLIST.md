@@ -72,5 +72,6 @@ Every tick box in the brief, copied word for word. Tick an item only after I hav
 ## Also required
 
 - [ ] At least one stretch goal attempted and explained
+- [ ] Stretch goal, backfill: a range of past dates can be loaded again with the same steps, the watermark does not move, and a second run of the same range changes nothing
 - [ ] The daily incremental load has run on every working day (write each date in PROGRESS.md)
 - [ ] My mentor signed off Milestones 1 to 4 before I started on the agent (Day 4 checkpoint)
