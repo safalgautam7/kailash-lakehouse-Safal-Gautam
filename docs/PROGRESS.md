@@ -4,9 +4,10 @@ Every tool reads this first and updates it last. Newest session on top.
 
 ## Now
 
-- **Milestone:** 1, initial load. The DDL for all layers and the helpers in `jobs/etl/` are written. All bronze and silver tables are loaded with the real source data
-- **Next step:** the gold dimensions, starting with `dim_date`
-- **To agree:** add `sql/views/` to the folder list in section 3 of `ARCHITECTURE.md`. It holds `batch_lines.sql`, the rules that two load files share
+- **Milestone:** 1, initial load. The DDL for all layers and the helpers in `jobs/etl/` are written. All bronze and silver tables are loaded with the real source data, and so are `dim_date`, `dim_store` and `dim_customer` in gold
+- **Next step:** `dim_product`, which keeps history, then `fact_sales`
+- **New data is expected on Monday 4 Jan 2027.** Find out first if it is added to this data or replaces it. Then decide on the bronze partition, see the open questions in `docs/DECISIONS.md`
+- **New stretch goal:** backfill, see section 4 of `ARCHITECTURE.md`. Nothing to build now, but in Milestone 2 keep choosing the orders separate from processing them
 - **Where the data is:** on the work laptop. The Pop!_OS computer is a personal laptop without the project's volumes, so do not run `docker compose up` there
 - **Do not run another batch until the first load is finished**
 - **Data:** we build on the stand-in data and treat it as real. The mentor may send different data later, with the same tables, but this is not certain. So never write row counts, ids or dates from this data into the code
@@ -36,6 +37,7 @@ The brief asks for one concrete example. Note them as they happen.
 | Date | What the tool did | What was wrong | What I did |
 |---|---|---|---|
 | 1 Jan 2027 | Claude Code gave me `silver_stores.sql` and a test script to run myself | It handed me code it had not tested | Told it to do the testing, and had the rule added to `AGENTS.md` |
+| 1 Jan 2027 | Claude Code wrote three gold dimensions in one step | I could not review them one by one, and `AGENTS.md` says one file at a time | Told it to do one file, tests on temporary data, then questions, before the next |
 
 ## Sessions
 
@@ -57,6 +59,7 @@ The brief asks for one concrete example. Note them as they happen.
 ### 1 Jan 2027: silver order lines and rejects
 
 - Added `sql/views/batch_lines.sql`, which holds the rules for duplicates, rejects and `net_amount`. `silver_order_lines.sql` and `silver_rejected_order_lines.sql` both read it, so no rule is written twice. `run_sql.py` has a new `create_view` function to run it.
+- Agreed and added `sql/views/` to section 3 of `ARCHITECTURE.md`.
 - It finds future-dated lines by checking which orders `silver_orders.sql` left out, so it must run after that file.
 - Tested first on made-up rows in a throwaway catalog: a repeated line, a negative line, a future order, an unknown product, a line removed by a correction, a good line that became bad, a future order that got its real date, and an order outside the batch.
 - Loaded the real data and ran both files twice. Run 2 changed 0 rows, and each table has 1 snapshot. No line is in both tables.
@@ -70,7 +73,15 @@ The brief asks for one concrete example. Note them as they happen.
 | **Source** | **1,202,557** | **601,660,401.25** |
 
 - No repeated line has different values today. If one ever does, rule 3 says stop and look, but nothing stops the load yet. The reconciliation step should check it.
-- Unfinished: the dimensions, `fact_sales`, reconciliation and `jobs/initial_load.py`.
+
+### 1 Jan 2027: three gold dimensions
+
+- Added `dim_date.sql`, `dim_store.sql` and `dim_customer.sql` in `sql/load/`.
+- Tested first on made-up rows in a throwaway catalog: a renamed store keeps its key, a new store with a lower id gets the next free key, a customer changes tier, and a holiday filled in later survives the next load.
+- Loaded the real data and ran all three twice. `dim_date` has 2,660 days, `dim_store` 12 stores and `dim_customer` 20,000 customers, the last two plus the Unknown row with key `-1`. Run 2 changed 0 rows, and each table has 1 snapshot. Every line in `silver.order_lines` has a date in `dim_date`.
+- `dim_date` runs from 1 Jan 2020 to 13 Apr 2027, where the current holiday notice ends. Extend it in `dim_date.sql` before sales pass that date.
+- Backfill is planned as a stretch goal. My mentor asked for it.
+- Unfinished: `dim_product`, `fact_sales`, reconciliation and `jobs/initial_load.py`.
 
 ### 31 Dec 2026, late: bronze orders
 
