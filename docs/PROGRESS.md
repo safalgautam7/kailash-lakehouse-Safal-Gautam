@@ -4,9 +4,9 @@ Every tool reads this first and updates it last. Newest session on top.
 
 ## Now
 
-- **Milestone:** 1, initial load. The DDL for all layers, the helpers in `jobs/etl/`, and the bronze load files for stores, products, customers and orders are written
-- **Next step:** `sql/load/bronze_order_lines.sql`, then the silver files
-- **To settle first:** where the project's data is. On 31 Dec, Docker on the Pop!_OS computer had no `kailash-lakehouse` volumes or containers. Do not run `docker compose up` there until this is answered, because it would start with an empty database
+- **Milestone:** 1, initial load. The DDL for all layers and the helpers in `jobs/etl/` are written. All 5 bronze tables are loaded with the real source data
+- **Next step:** the silver load files
+- **Where the data is:** on the work laptop. The Pop!_OS computer is a personal laptop without the project's volumes, so do not run `docker compose up` there
 - **Do not run another batch until the first load is finished**
 - **Data:** we build on the stand-in data and treat it as real. The mentor may send different data later, with the same tables, but this is not certain. So never write row counts, ids or dates from this data into the code
 
@@ -36,6 +36,13 @@ The brief asks for one concrete example. Note them as they happen.
 |---|---|---|---|
 
 ## Sessions
+
+### 1 Jan 2027: bronze order lines
+
+- Added `sql/load/bronze_order_lines.sql`. It adds all the lines of each `(order_id, updated_at)` version that `bronze.order_lines` does not have, and keeps the lines stored twice.
+- Checked on the real source data by running all 5 bronze files twice. Run 1 added 400,724 orders and 1,202,557 order lines. Stores, products and customers were already loaded and added 0. Run 2 added 0 rows to every table.
+- The source and `bronze.order_lines` match: 1,202,557 lines, Rs 601,660,401.25. The table has 1 snapshot after both runs.
+- Unfinished: silver, the dimensions, `fact_sales`, reconciliation and `jobs/initial_load.py`.
 
 ### 31 Dec 2026, late: bronze orders
 
