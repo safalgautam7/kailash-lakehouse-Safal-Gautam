@@ -1,7 +1,14 @@
-"""Runs a file from sql/load/, and skips the write when nothing changed."""
+"""Runs the SQL files. A load file skips its write when nothing changed."""
 from pathlib import Path
 
-LOAD_DIR = Path(__file__).parents[2] / "sql" / "load"
+SQL_DIR = Path(__file__).parents[2] / "sql"
+LOAD_DIR = SQL_DIR / "load"
+VIEW_DIR = SQL_DIR / "views"
+
+
+def create_view(spark, file_name):
+    """Run one file from sql/views/. It makes a temp view that several load files share."""
+    spark.sql((VIEW_DIR / file_name).read_text(encoding="utf-8"))
 
 
 def run_load_file(spark, file_name):

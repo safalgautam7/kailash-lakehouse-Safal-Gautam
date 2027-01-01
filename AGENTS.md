@@ -44,6 +44,8 @@ Update `docs/PROGRESS.md`: what was done, how it was checked, what is unfinished
 - Before each commit, ask me 2 or 3 questions a reviewer could ask about the change. If I can't answer, explain it again before we commit.
 - If I correct you, add it to "Where I corrected an AI tool" in `docs/PROGRESS.md`. The brief asks for an example.
 - Commands must work in WSL (bash).
+- Test your own work. After you write or change code, run it yourself, run it twice if it is a load, and show me the real output. Do not hand me untested code to check.
+  Provide the commmands for me to test myself too.
 - Never say something works unless you ran it. If you could not run it, say so.
 
 ## Safety
